@@ -250,6 +250,17 @@ git pull --ff-only origin "\$_br" 2>/dev/null || true
 EOF
 }
 
+# Emits a snippet that sets $_unit=yes/no on the Pi: is sl-watchdog.service
+# actually installed there? The repo having the unit file proves nothing about
+# the appliance — install-units.sh has to have run.
+mpe_cli_looper_sl_unit_check() {
+    cat <<'EOF'
+_unit=no
+systemctl list-unit-files sl-watchdog.service >/dev/null 2>&1 \
+  && [ -f /etc/systemd/system/sl-watchdog.service ] && _unit=yes
+EOF
+}
+
 cmd_looper_sl_watchdog() {
     local action="${1:-start}"
     mpe_cli_require_config
@@ -261,30 +272,65 @@ python3 scripts/sooperlooper/sl-watchdog.py --once"
             ;;
         status)
             mpe_cli_remote_bash "
-pgrep -af 'sl-watchdog' | grep -v pgrep || echo 'watchdog: NOT RUNNING'
+$(mpe_cli_looper_sl_unit_check)
+if [ \"\$_unit\" = yes ]; then
+  systemctl is-active sl-watchdog.service >/dev/null 2>&1 \\
+    && echo 'watchdog: running (sl-watchdog.service)' \\
+    || echo 'watchdog: NOT RUNNING (sl-watchdog.service inactive)'
+else
+  pgrep -af 'sl-watchdog' | grep -v pgrep || echo 'watchdog: NOT RUNNING'
+fi
 echo '--- alarm file ---'
 cat ~/.mpe_sl_watchdog.json 2>/dev/null | head -40 || echo '(none)'
 echo ''
-tail -8 ${log} 2>/dev/null
+if [ \"\$_unit\" = yes ]; then
+  journalctl -u sl-watchdog.service -n 8 --no-pager 2>/dev/null
+else
+  tail -8 ${log} 2>/dev/null
+fi
 "
             ;;
         stop)
             mpe_cli_remote_bash "
+$(mpe_cli_looper_sl_unit_check)
+if [ \"\$_unit\" = yes ]; then
+  echo 'NOTE: sl-watchdog.service is installed with Restart=always — it will'
+  echo '      come back in ~10s. To keep it down: sudo systemctl stop sl-watchdog'
+  sudo systemctl stop sl-watchdog.service 2>/dev/null || true
+fi
 pkill -f 'sl-watchdog' 2>/dev/null || true
 sleep 1
 pgrep -af 'sl-watchdog' | grep -v pgrep && echo 'watchdog: still running' || echo 'watchdog: stopped'
 "
             ;;
         start | restart)
-            echo "=== SL watchdog \${action} (Pi) ==="
+            echo "=== SL watchdog ${action} (Pi) ==="
+            # The unit is the single owner of UDP 9961. Starting a second
+            # nohup'd copy alongside it does not fail visibly — the loser just
+            # never receives an OSC reply and reports a wedged engine, whose
+            # remedy destroys loops. So: defer to the unit whenever it exists.
             mpe_cli_remote_bash "$(mpe_cli_looper_sl_pi_pull)
-pkill -f 'sl-watchdog' 2>/dev/null || true
-sleep 1
-: > ${log}
-PYTHONUNBUFFERED=1 setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper/sl-watchdog.py\" >> ${log} 2>&1 < /dev/null &
-sleep 4
-pgrep -f 'sl-watchdog' > /dev/null && echo \"watchdog: running pid \$(pgrep -f 'sl-watchdog' | head -1)\" || echo 'watchdog: FAILED TO START' >&2
-tail -5 ${log}
+$(mpe_cli_looper_sl_unit_check)
+if [ \"\$_unit\" = yes ]; then
+  pkill -f 'sl-watchdog.py' 2>/dev/null || true
+  sudo systemctl restart sl-watchdog.service
+  sleep 4
+  systemctl is-active sl-watchdog.service >/dev/null 2>&1 \\
+    && echo 'watchdog: running (sl-watchdog.service)' \\
+    || { echo 'watchdog: FAILED TO START' >&2; }
+  journalctl -u sl-watchdog.service -n 5 --no-pager 2>/dev/null
+else
+  echo 'NOTE: sl-watchdog.service not installed — running unsupervised.'
+  echo '      It will not survive a reboot or its own crash. Install with:'
+  echo '        sudo ./scripts/install-units.sh && sudo systemctl enable --now sl-watchdog'
+  pkill -f 'sl-watchdog' 2>/dev/null || true
+  sleep 1
+  : > ${log}
+  PYTHONUNBUFFERED=1 setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper/sl-watchdog.py\" >> ${log} 2>&1 < /dev/null &
+  sleep 4
+  pgrep -f 'sl-watchdog' > /dev/null && echo \"watchdog: running pid \$(pgrep -f 'sl-watchdog' | head -1)\" || echo 'watchdog: FAILED TO START' >&2
+  tail -5 ${log}
+fi
 "
             ;;
         *)
