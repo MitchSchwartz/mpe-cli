@@ -408,7 +408,10 @@ pkill -KILL -f jackd 2>/dev/null || true
 sudo systemctl start surge-xt-cli.service
 if grep -qx 'looper=active' $MPE_JACK_LOGDIR/prior-state 2>/dev/null; then
     echo "(restoring SooperLooper — it was running before the experiment)"
-    bash \$HOME/MPE-Module/scripts/sooperlooper/restart-sooperlooper.sh 2>&1 | tail -3 \
+    # Repo location comes from the appliance env, not a hardcoded \$HOME path —
+    # MPE_MODULE_REPO is what every other component resolves the checkout with.
+    . /etc/mpe/mpe.env 2>/dev/null || true
+    bash "\${MPE_MODULE_REPO:-\$HOME/MPE-Module}/scripts/sooperlooper/restart-sooperlooper.sh" 2>&1 | tail -3 \
         || echo "WARNING: SooperLooper did not come back — run: $MPE_CLI_NAME looper sl-restart" >&2
 fi
 sleep 4

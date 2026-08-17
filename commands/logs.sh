@@ -33,10 +33,13 @@ cmd_logs() {
             # tail an empty journal and read as a healthy, quiet service. The
             # looper's real evidence is the watchdog unit plus the engine's own
             # stdout, which restart-sooperlooper.sh redirects to a log.
+            # The header must name the file actually being tailed. Single quotes
+            # here printed the literal "${MPE_SL_ENGINE_LOG:-/tmp/sooperlooper.log}".
             mpe_cli_ssh "journalctl -u sl-watchdog.service -n $lines --no-pager
+_log=\"\${MPE_SL_ENGINE_LOG:-/tmp/sooperlooper.log}\"
 echo ''
-echo '=== engine stdout (\${MPE_SL_ENGINE_LOG:-/tmp/sooperlooper.log}) ==='
-tail -n $lines \"\${MPE_SL_ENGINE_LOG:-/tmp/sooperlooper.log}\" 2>/dev/null || echo '(no engine log — started outside restart-sooperlooper.sh?)'"
+echo \"=== engine stdout (\$_log) ===\"
+tail -n $lines \"\$_log\" 2>/dev/null || echo '(no engine log — started outside restart-sooperlooper.sh?)'"
             ;;
         watchdog)
             mpe_cli_ssh "journalctl -u surge-watchdog.service -n $lines --no-pager"

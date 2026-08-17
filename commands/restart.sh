@@ -1,4 +1,11 @@
 # shellcheck shell=bash
+# bin/mpe sources only config.sh, ssh.sh and validate.sh, so a command file that
+# needs repo helpers must pull them in itself (looper.sh and test.sh do the same).
+# Without this, `mpe restart looper` died on `mpe_cli_remote_repo_cd: command not
+# found` and then ran the restart script from whatever directory it landed in.
+# shellcheck source=../lib/repo.sh
+source "$MPE_CLI_ROOT/lib/repo.sh"
+
 cmd_restart() {
     mpe_cli_require_config
     local target="${1:-}"
