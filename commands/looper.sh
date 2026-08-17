@@ -88,8 +88,9 @@ Usage: $MPE_CLI_NAME looper deploy [branch]
   deploy    git pull on Pi, checkout only (default branch: $(mpe_cli_default_looper_branch)).
             Does NOT restart the engine — that would destroy recorded loops.
   restart   Alias for sl-restart. DESTROYS recorded loops.
-  buffer    Set MPE_SURGE_BUFFER_SIZE and restart Surge. The looper keeps the old
-            period until you sl-restart it deliberately.
+  buffer    Set MPE_JACK_BUFFER + MPE_SURGE_BUFFER_SIZE (mirrored) and restart Surge.
+            The looper keeps the old period until sl-restart. Prefer touch Audio → Buffer
+            or set-surge-audio.sh for a full graph restart.
   enable    Set MPE_LOOPER_ENABLED=1 in /etc/mpe/mpe.env (D5 guard test — reboot after)
   disable   Remove MPE_LOOPER_ENABLED from /etc/mpe/mpe.env
   sl-clips  Generate 16 SooperLooper fixture WAVs (default target: pi)
@@ -250,14 +251,21 @@ git pull --ff-only origin "\$_br" 2>/dev/null || true
 EOF
 }
 
-# Emits a snippet that sets $_unit=yes/no on the Pi: is sl-watchdog.service
-# actually installed there? The repo having the unit file proves nothing about
-# the appliance — install-units.sh has to have run.
+# Emits a snippet that sets $_unit=yes/no on the Pi: is the named unit actually
+# installed there? The repo having the unit file proves nothing about the
+# appliance — install-units.sh has to have run.
+#
+# Defaults to sl-watchdog.service for back-compat with existing call sites. The
+# looper engine, APC bench and HUD writer gained units on 2026-08-17; before that
+# they were hand-started here with `setsid nohup`, and running both would mean two
+# HUD writers racing on one JSON file (the bench at least fails loudly, since it
+# refuses to start without its OSC port).
 mpe_cli_looper_sl_unit_check() {
-    cat <<'EOF'
+    local unit="${1:-sl-watchdog.service}"
+    cat <<EOF
 _unit=no
-systemctl list-unit-files sl-watchdog.service >/dev/null 2>&1 \
-  && [ -f /etc/systemd/system/sl-watchdog.service ] && _unit=yes
+systemctl list-unit-files ${unit} >/dev/null 2>&1 \\
+  && [ -f /etc/systemd/system/${unit} ] && _unit=yes
 EOF
 }
 
@@ -357,21 +365,37 @@ echo ''
         stop)
             echo "=== SL HUD monitor stop (Pi) ==="
             mpe_cli_remote_bash "
-pkill -f 'sl_hud_monitor|sl-hud-monitor' 2>/dev/null || true
-sleep 1
-pgrep -af 'sl_hud_monitor|sl-hud-monitor' | grep -v pgrep && echo 'hud: still running' || echo 'hud: stopped'
+$(mpe_cli_looper_sl_unit_check sl-hud-monitor.service)
+if [ \"\$_unit\" = yes ]; then
+  echo 'NOTE: sl-hud-monitor.service has Restart=always — pkill would just bounce it.'
+  sudo systemctl stop sl-hud-monitor.service 2>/dev/null || true
+  systemctl is-active sl-hud-monitor.service >/dev/null 2>&1 && echo 'hud: still running' || echo 'hud: stopped'
+else
+  pkill -f 'sl_hud_monitor|sl-hud-monitor' 2>/dev/null || true
+  sleep 1
+  pgrep -af 'sl_hud_monitor|sl-hud-monitor' | grep -v pgrep && echo 'hud: still running' || echo 'hud: stopped'
+fi
 "
             ;;
         start | restart)
             echo "=== SL HUD monitor ${action} (Pi) ==="
             mpe_cli_remote_bash "$(mpe_cli_looper_sl_pi_pull)
-pkill -f 'sl_hud_monitor|sl-hud-monitor' 2>/dev/null || true
-sleep 1
-: > ${log}
-PYTHONUNBUFFERED=1 setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper/sl-hud-monitor.py\" >> ${log} 2>&1 < /dev/null &
-sleep 3
-pgrep -f 'sl_hud_monitor|sl-hud-monitor' > /dev/null && echo \"hud: running pid \$(pgrep -f 'sl-hud-monitor' | head -1)\" || echo 'hud: FAILED TO START' >&2
-head -3 ${log}
+$(mpe_cli_looper_sl_unit_check sl-hud-monitor.service)
+if [ \"\$_unit\" = yes ]; then
+  sudo systemctl restart sl-hud-monitor.service
+  sleep 3
+  systemctl is-active sl-hud-monitor.service >/dev/null 2>&1 \\
+    && echo 'hud: running (sl-hud-monitor.service)' \\
+    || { echo 'hud: FAILED TO START' >&2; journalctl -u sl-hud-monitor.service -n 10 --no-pager; }
+else
+  pkill -f 'sl_hud_monitor|sl-hud-monitor' 2>/dev/null || true
+  sleep 1
+  : > ${log}
+  PYTHONUNBUFFERED=1 setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper/sl-hud-monitor.py\" >> ${log} 2>&1 < /dev/null &
+  sleep 3
+  pgrep -f 'sl_hud_monitor|sl-hud-monitor' > /dev/null && echo \"hud: running pid \$(pgrep -f 'sl-hud-monitor' | head -1)\" || echo 'hud: FAILED TO START' >&2
+  head -3 ${log}
+fi
 echo '--- state file ---'
 cat ~/.mpe_sl_hud_state.json 2>/dev/null || echo '(none yet)'
 echo ''
@@ -412,9 +436,16 @@ grep -m5 -E 'bench:|APC \[' ${log} 2>/dev/null || echo '(no log)'
         stop)
             echo "=== APC bench stop (Pi) ==="
             mpe_cli_remote_bash "
-pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
-sleep 1
-pgrep -af 'sooperlooper-apc-bench.py' | grep -v pgrep && echo 'bench: still running' || echo 'bench: stopped'
+$(mpe_cli_looper_sl_unit_check mpe-apc-bench.service)
+if [ \"\$_unit\" = yes ]; then
+  echo 'NOTE: mpe-apc-bench.service has Restart=always — pkill would just bounce it.'
+  sudo systemctl stop mpe-apc-bench.service 2>/dev/null || true
+  systemctl is-active mpe-apc-bench.service >/dev/null 2>&1 && echo 'bench: still running' || echo 'bench: stopped'
+else
+  pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
+  sleep 1
+  pgrep -af 'sooperlooper-apc-bench.py' | grep -v pgrep && echo 'bench: still running' || echo 'bench: stopped'
+fi
 "
             ;;
         start | restart)
@@ -424,19 +455,33 @@ pgrep -af 'sooperlooper-apc-bench.py' | grep -v pgrep && echo 'bench: still runn
             # Absolute python path + explicit cwd: wrapper scripts have failed
             # from the wrong cwd before and the failure was silent.
             mpe_cli_remote_bash "$(mpe_cli_looper_sl_pi_pull)
+$(mpe_cli_looper_sl_unit_check mpe-apc-bench.service)
 echo \"bench: repo at \$(git log --oneline -1)\"
-pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
-sleep 1
-: > ${log}
-cd \"\$(pwd)\"
-MPE_SL_SYNC_MODE='${mode}' MPE_SL_GRID_CLOCK='${clock}' PYTHONUNBUFFERED=1 \
-  setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper-apc-bench.py\" \
-  >> ${log} 2>&1 < /dev/null &
-sleep 4
-if pgrep -f 'sooperlooper-apc-bench.py' > /dev/null; then
-  echo \"bench: running pid \$(pgrep -f 'sooperlooper-apc-bench.py' | head -1)\"
+if [ \"\$_unit\" = yes ]; then
+  # MPE_SL_SYNC_MODE / MPE_SL_GRID_CLOCK come from /etc/mpe/mpe.env under the
+  # unit, not from this shell — set them there to change them persistently.
+  sudo systemctl restart mpe-apc-bench.service
+  sleep 4
+  if systemctl is-active mpe-apc-bench.service >/dev/null 2>&1; then
+    echo 'bench: running (mpe-apc-bench.service)'
+  else
+    echo 'bench: FAILED TO START' >&2
+    journalctl -u mpe-apc-bench.service -n 10 --no-pager
+  fi
 else
-  echo 'bench: FAILED TO START' >&2
+  pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
+  sleep 1
+  : > ${log}
+  cd \"\$(pwd)\"
+  MPE_SL_SYNC_MODE='${mode}' MPE_SL_GRID_CLOCK='${clock}' PYTHONUNBUFFERED=1 \
+    setsid nohup /usr/bin/python3 \"\$(pwd)/scripts/sooperlooper-apc-bench.py\" \
+    >> ${log} 2>&1 < /dev/null &
+  sleep 4
+  if pgrep -f 'sooperlooper-apc-bench.py' > /dev/null; then
+    echo \"bench: running pid \$(pgrep -f 'sooperlooper-apc-bench.py' | head -1)\"
+  else
+    echo 'bench: FAILED TO START' >&2
+  fi
 fi
 echo '--- startup ---'
 head -6 ${log}
@@ -546,9 +591,9 @@ cmd_looper_buffer() {
             exit 1
             ;;
     esac
-    mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_SURGE_BUFFER_SIZE=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_SURGE_BUFFER_SIZE=.*/MPE_SURGE_BUFFER_SIZE=${size}/\" /etc/mpe/mpe.env; else echo MPE_SURGE_BUFFER_SIZE=${size} >> /etc/mpe/mpe.env; fi'"
+    mpe_cli_ssh "sudo bash -c 'for key in MPE_JACK_BUFFER MPE_SURGE_BUFFER_SIZE; do if grep -q \"^\${key}=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^\${key}=.*/\${key}=${size}/\" /etc/mpe/mpe.env; else echo \${key}=${size} >> /etc/mpe/mpe.env; fi; done'"
     mpe_cli_ssh "sudo systemctl restart surge-xt-cli.service"
-    echo "$MPE_CLI_NAME: MPE_SURGE_BUFFER_SIZE=${size} — restarted surge"
+    echo "$MPE_CLI_NAME: MPE_JACK_BUFFER=${size} MPE_SURGE_BUFFER_SIZE=${size} (mirrored) — restarted surge"
     # Deliberately does NOT restart the looper. It used to restart
     # mpe-looper.service, which did nothing; the sooperlooper equivalent would
     # destroy every recorded loop as a side effect of a buffer change.
