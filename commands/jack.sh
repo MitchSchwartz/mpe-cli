@@ -131,14 +131,17 @@ set -e
 $(mpe_jack_detect_snippet)
 mkdir -p $MPE_JACK_LOGDIR
 # Record what we tore down so 'jack stop' restores the same appliance it found.
-# The looper captures from snd-aloop, which has no meaning once Surge is a JACK
-# client, so it has to come down for the duration of the experiment.
-systemctl is-active --quiet mpe-looper.service \
+# The experiment restarts jackd, which orphans a live SooperLooper (process up,
+# JACK client gone, every /set and /hit silently discarded), so it has to come
+# down for the duration. Tracked by process, not by mpe-looper.service — that
+# unit has no ExecStart, so `is-active` was always false and this recorded
+# looper=inactive on an appliance with a looper running.
+pgrep -x sooperlooper >/dev/null 2>&1 \
     && echo looper=active > $MPE_JACK_LOGDIR/prior-state \
     || echo looper=inactive > $MPE_JACK_LOGDIR/prior-state
 
 sudo systemctl stop surge-xt-cli.service 2>/dev/null || true
-sudo systemctl stop mpe-looper.service 2>/dev/null || true
+pkill -x sooperlooper 2>/dev/null || true
 sleep 1
 pkill -TERM -f surge-xt-cli 2>/dev/null || true
 pkill -TERM -f jackd 2>/dev/null || true
@@ -404,13 +407,15 @@ pkill -KILL -f jackd 2>/dev/null || true
 
 sudo systemctl start surge-xt-cli.service
 if grep -qx 'looper=active' $MPE_JACK_LOGDIR/prior-state 2>/dev/null; then
-    sudo systemctl start mpe-looper.service
-    echo "(restarted mpe-looper.service — it was running before the experiment)"
+    echo "(restoring SooperLooper — it was running before the experiment)"
+    bash \$HOME/MPE-Module/scripts/sooperlooper/restart-sooperlooper.sh 2>&1 | tail -3 \
+        || echo "WARNING: SooperLooper did not come back — run: $MPE_CLI_NAME looper sl-restart" >&2
 fi
 sleep 4
 
 echo "=== RESTORED ==="
-systemctl is-active surge-xt-cli.service surge-watchdog.service mpe-looper.service 2>&1 | tr '\n' ' '; echo
+systemctl is-active surge-xt-cli.service surge-watchdog.service sl-watchdog.service 2>&1 | tr '\n' ' '; echo
+pgrep -x sooperlooper >/dev/null && echo "sooperlooper: running" || echo "sooperlooper: not running"
 _pid=\$(pgrep -f surge-xt-cli | head -1)
 if [ -n "\$_pid" ]; then
     chrt -p "\$_pid" 2>/dev/null | tr '\n' ' '; echo

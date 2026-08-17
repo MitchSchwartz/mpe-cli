@@ -12,8 +12,16 @@ cmd_restart() {
             echo "$MPE_CLI_NAME: restarted touch-patch-browser.service"
             ;;
         looper)
-            mpe_cli_ssh "sudo systemctl restart mpe-looper.service"
-            echo "$MPE_CLI_NAME: restarted mpe-looper.service"
+            # Was `systemctl restart mpe-looper.service`, which exited 0 and did
+            # nothing: that unit's ExecStart was stripped in 8e6759b and the unit
+            # only ever logged "skipped, unmet condition". The looper is the
+            # sooperlooper stack now, and it has no unit — restart-sooperlooper.sh
+            # is its start path.
+            echo "$MPE_CLI_NAME: restarting SooperLooper — THIS DESTROYS RECORDED LOOPS." >&2
+            echo "  Use '$MPE_CLI_NAME looper sl-watchdog status' first if you are diagnosing;" >&2
+            echo "  a wedge or orphan may be repairable without losing takes." >&2
+            mpe_cli_remote_bash "$(mpe_cli_remote_repo_cd)
+bash scripts/sooperlooper/restart-sooperlooper.sh"
             ;;
         jackd)
             mpe_cli_ssh "sudo systemctl restart mpe-jackd.service"

@@ -73,7 +73,6 @@ cmd_looper() {
             cat <<EOF
 Usage: $MPE_CLI_NAME looper deploy [branch]
        $MPE_CLI_NAME looper restart
-       $MPE_CLI_NAME looper debug on|off
        $MPE_CLI_NAME looper buffer 512|1024
        $MPE_CLI_NAME looper enable|disable
        $MPE_CLI_NAME looper sl-clips [local|pi]
@@ -86,10 +85,11 @@ Usage: $MPE_CLI_NAME looper deploy [branch]
        $MPE_CLI_NAME looper sl-hud [start|restart|stop|status]
        $MPE_CLI_NAME looper sl-watchdog [start|restart|stop|status|once]
 
-  deploy    git pull on Pi + restart mpe-looper.service (default branch: $(mpe_cli_default_looper_branch))
-  restart   systemctl restart mpe-looper.service only
-  debug     Toggle MPE_LOOPER_DEBUG in /etc/mpe/mpe.env and restart looper
-  buffer    Set MPE_SURGE_BUFFER_SIZE (Surge + looper period) and restart both services
+  deploy    git pull on Pi, checkout only (default branch: $(mpe_cli_default_looper_branch)).
+            Does NOT restart the engine — that would destroy recorded loops.
+  restart   Alias for sl-restart. DESTROYS recorded loops.
+  buffer    Set MPE_SURGE_BUFFER_SIZE and restart Surge. The looper keeps the old
+            period until you sl-restart it deliberately.
   enable    Set MPE_LOOPER_ENABLED=1 in /etc/mpe/mpe.env (D5 guard test — reboot after)
   disable   Remove MPE_LOOPER_ENABLED from /etc/mpe/mpe.env
   sl-clips  Generate 16 SooperLooper fixture WAVs (default target: pi)
@@ -494,9 +494,12 @@ cmd_looper_deploy() {
     local branch="${1:-$(mpe_cli_default_looper_branch)}"
     mpe_cli_validate_git_branch "$branch"
     echo "$MPE_CLI_NAME looper deploy → $PI_USER@$PI_HOST ($branch)"
+    # Syncs the checkout only. It used to end by running looper-deploy.sh, which
+    # restarted mpe-looper.service; both that script and that unit's ExecStart
+    # are gone. Restarting the sooperlooper engine destroys recorded loops, so a
+    # deploy must NOT do it implicitly — it prints the command instead.
     mpe_cli_remote_bash "$(mpe_cli_remote_repo_cd)
 branch=$(printf '%q' "$branch")
-git stash push -q -m mpe-looper-deploy -- scripts/mpe-looper.py 2>/dev/null || true
 if ! git fetch origin \"\$branch\"; then
     echo \"mpe looper deploy: no remote branch '\$branch' — refusing to touch the checkout\" >&2
     echo \"mpe looper deploy: still on \$(git branch --show-current) @ \$(git log --oneline -1)\" >&2
@@ -504,40 +507,29 @@ if ! git fetch origin \"\$branch\"; then
 fi
 git checkout \"\$branch\"
 git pull origin \"\$branch\"
-if [ -x ./scripts/looper-deploy.sh ]; then
-    ./scripts/looper-deploy.sh \"\$branch\"
-else
-    echo \"mpe looper deploy: scripts/looper-deploy.sh not found — git sync only (no looper restart)\"
-fi"
+echo \"mpe looper deploy: checkout synced. The engine is still running the OLD code.\"
+echo \"  To load it:  $MPE_CLI_NAME looper sl-restart   (DESTROYS recorded loops)\"
+echo \"  Watchdog and scripts pick up changes without a restart.\""
 }
 
 cmd_looper_restart() {
-    mpe_cli_require_config
-    mpe_cli_ssh "sudo systemctl restart mpe-looper.service"
-    echo "$MPE_CLI_NAME: restarted mpe-looper.service"
+    # Kept as an alias so muscle memory still lands somewhere real. The v0 unit
+    # it used to restart has no ExecStart and exits 0 doing nothing.
+    cmd_looper_sl_restart "${1:-pi}"
 }
 
 cmd_looper_debug() {
-    mpe_cli_require_config
-    local mode="${1:-}"
-    case "$mode" in
-        on | 1 | true)
-            mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_LOOPER_DEBUG=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_LOOPER_DEBUG=.*/MPE_LOOPER_DEBUG=1/\" /etc/mpe/mpe.env; else echo MPE_LOOPER_DEBUG=1 >> /etc/mpe/mpe.env; fi'"
-            ;;
-        off | 0 | false)
-            mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_LOOPER_DEBUG=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_LOOPER_DEBUG=.*/MPE_LOOPER_DEBUG=0/\" /etc/mpe/mpe.env; else echo MPE_LOOPER_DEBUG=0 >> /etc/mpe/mpe.env; fi'"
-            ;;
-        -h | --help | "")
-            echo "Usage: $MPE_CLI_NAME looper debug on|off" >&2
-            exit 1
-            ;;
-        *)
-            echo "$MPE_CLI_NAME looper debug: use on or off" >&2
-            exit 1
-            ;;
-    esac
-    cmd_looper_restart
-    echo "$MPE_CLI_NAME: MPE_LOOPER_DEBUG=$mode — reproduce stutter, then: mpe logs looper -n 30"
+    # MPE_LOOPER_DEBUG was read by scripts/mpe-looper.py, stripped in 8e6759b.
+    # Nothing in MPE-Module reads it now (verified 2026-08-17), so this command
+    # wrote a dead variable into /etc/mpe/mpe.env and reported success. Refuse
+    # rather than quietly persist config nothing consumes.
+    echo "$MPE_CLI_NAME looper debug: retired — MPE_LOOPER_DEBUG has no readers." >&2
+    echo "  The v0 looper it configured was removed on 2026-08-12 (8e6759b)." >&2
+    echo "  For the sooperlooper stack use:" >&2
+    echo "    $MPE_CLI_NAME looper sl-watchdog status   # orphan / wedge / graph state" >&2
+    echo "    $MPE_CLI_NAME logs looper -n 40           # watchdog unit + engine stdout" >&2
+    echo "    $MPE_CLI_NAME looper sl-health            # is the COMMAND path alive?" >&2
+    exit 1
 }
 
 cmd_looper_buffer() {
@@ -556,10 +548,14 @@ cmd_looper_buffer() {
     esac
     mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_SURGE_BUFFER_SIZE=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_SURGE_BUFFER_SIZE=.*/MPE_SURGE_BUFFER_SIZE=${size}/\" /etc/mpe/mpe.env; else echo MPE_SURGE_BUFFER_SIZE=${size} >> /etc/mpe/mpe.env; fi'"
     mpe_cli_ssh "sudo systemctl restart surge-xt-cli.service"
-    mpe_cli_ssh "sudo systemctl restart mpe-looper.service"
-    echo "$MPE_CLI_NAME: MPE_SURGE_BUFFER_SIZE=${size} — restarted surge + looper"
+    echo "$MPE_CLI_NAME: MPE_SURGE_BUFFER_SIZE=${size} — restarted surge"
+    # Deliberately does NOT restart the looper. It used to restart
+    # mpe-looper.service, which did nothing; the sooperlooper equivalent would
+    # destroy every recorded loop as a side effect of a buffer change.
+    echo "  The looper still holds the OLD period. A buffer change reaches it only"
+    echo "  through a restart, which DESTROYS recorded loops — so do it deliberately:"
+    echo "    $MPE_CLI_NAME looper sl-restart"
     echo "  Verify: mpe sysinfo && mpe logs looper -n 8"
-    echo "  Note: looper-audio-route.sh on forces 512 — skip during 1024 A/B"
 }
 
 cmd_looper_enable() {
