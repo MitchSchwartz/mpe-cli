@@ -66,9 +66,8 @@ mpe_cli_snapshot_stale() {
     fi
 }
 
-# `looper=` in engine.state is the MPE_LOOPER_ENABLED guard (D5), not the owner's
-# switch, and its `off` used to read as "the looper is off" while SooperLooper
-# ran. Shown as `guard=on|off`. The owner's switch is the `engines:` line.
+# engine.state carries the MPE_LOOPER_ENABLED guard as `guard=on|off`; it is not
+# the owner's switch, which is the `engines:` line.
 mpe_cli_render_engine_state_kv() {
     local stale
     stale="$(mpe_cli_snapshot_field '.engine.stale')"
@@ -78,8 +77,7 @@ mpe_cli_render_engine_state_kv() {
     fi
     mpe_cli_snapshot_field '
         .engine.value // {} | to_entries[]
-        | if .key == "looper" then "guard=\(if .value == "guarded" then "on" else .value end)"
-          else "\(.key)=\(.value)" end'
+        | "\(.key)=\(.value)"'
 }
 
 # One line: what the owner's engine switch says, then the guard.
@@ -89,11 +87,11 @@ mpe_cli_render_engines_line() {
         return
     fi
     mpe_cli_snapshot_field -r '
-        def word: if . == "run" then "on"
-                  elif . == "off-owner" then "off (owner)"
-                  elif . == "off-unprovisioned" then "off (not provisioned)"
+        def word: if .decision == "run" then "on"
+                  elif .decision == "off-owner" then (if .choice == "default" then "off (default)" else "off (owner)" end)
+                  elif .decision == "off-unprovisioned" then "off (not provisioned)"
                   else "unknown" end;
-        "engines: " + ((.engines | to_entries | map("\(.key)=\(.value.decision | word)") | join(" ")))
+        "engines: " + ((.engines | to_entries | map("\(.key)=\(.value | word)") | join(" ")))
         + "  guard=" + (.looper.guard.value // "unknown")'
 }
 

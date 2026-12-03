@@ -60,8 +60,8 @@ check "surge off graph reads false" "false" \
 
 # --- engines: owner-off must not read as failed, and the guard is not "looper off" ---
 export MPE_SNAPSHOT_JSON='{
-  "engine": {"stale": false, "value": {"engine": "jack", "state": "ok", "looper": "off"}},
-  "engines": {"looper": {"decision": "off-owner"}, "sampler": {"decision": "run"}},
+  "engine": {"stale": false, "value": {"engine": "jack", "state": "ok", "guard": "off"}},
+  "engines": {"looper": {"decision": "off-owner", "choice": "owner"}, "sampler": {"decision": "run", "choice": "default"}},
   "looper": {"guard": {"value": "off"}},
   "services": {
     "mpe-jackd": {"active": "active", "enabled": "enabled", "stale": false},
@@ -88,9 +88,9 @@ check "an engine switched off is not FAILED" "0" "$(printf '%s' "$services" | gr
 check "engines line" "engines: looper=off (owner) sampler=on  guard=off" "$(mpe_cli_render_engines_line)"
 kv="$(mpe_cli_render_engine_state_kv)"
 check "the guard is shown as guard=, never looper=off" "0" "$(printf '%s' "$kv" | grep -c '^looper=' || true)"
-case "$kv" in *"guard=off"*) ;; *) echo "FAIL: engine.state looper= must render as guard=: $kv" >&2; fail=1 ;; esac
-export MPE_SNAPSHOT_JSON='{"engine": {"stale": false, "value": {"looper": "guarded"}}}'
-check "guarded renders as guard=on" "guard=on" "$(mpe_cli_render_engine_state_kv)"
+case "$kv" in *"guard=off"*) ;; *) echo "FAIL: engine.state guard= must render as guard=: $kv" >&2; fail=1 ;; esac
+export MPE_SNAPSHOT_JSON='{"engine": {"stale": false, "value": {"guard": "on"}}}'
+check "guard=on renders as guard=on" "guard=on" "$(mpe_cli_render_engine_state_kv)"
 case "$(mpe_cli_render_engines_line)" in *"predates the engine switch"*) ;; *)
     echo "FAIL: an old appliance without engines must say so" >&2; fail=1 ;;
 esac
@@ -113,6 +113,9 @@ esac
 export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-unprovisioned"}, "sampler": {"decision": "off-owner"}}, "looper": {"guard": {"value": "off"}}}'
 check "an unprovisioned engine is not shown as on or as the owner's off" \
     "engines: looper=off (not provisioned) sampler=off (owner)  guard=off" "$(mpe_cli_render_engines_line)"
+export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-owner", "choice": "default"}, "sampler": {"decision": "off-owner", "choice": "owner"}}, "looper": {"guard": {"value": "off"}}}'
+check "a default-off engine is not shown as the owner's choice" \
+    "engines: looper=off (default) sampler=off (owner)  guard=off" "$(mpe_cli_render_engines_line)"
 
 # --- syntax -----------------------------------------------------------------
 bash -n "$ROOT/lib/snapshot.sh"
