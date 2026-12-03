@@ -102,7 +102,6 @@ mpe_cli_render_engines_line() {
 mpe_cli_render_services_block() {
     mpe_cli_snapshot_field -r '
         def core: ["mpe-jackd","surge-xt-cli","surge-watchdog","touch-patch-browser","patch-browser","usb-audio-gadget","uac2-stall-watchdog","mpe-pressure-remap"];
-        def engine: ["mpe-sampler","mpe-sooperlooper","mpe-looper-session","sl-watchdog"];
         def verdict:
             if .expected == "off-owner" then (if .active == "active" then "ACTIVE (switched off)" else "off (owner)" end)
             elif .expected == "off-unprovisioned" then (if .active == "active" then "ACTIVE (not provisioned)" else "off (not provisioned)" end)
@@ -110,7 +109,7 @@ mpe_cli_render_services_block() {
             elif .expected == "running" and .active != "active" then "FAILED"
             else "" end;
         .services // {} | to_entries[]
-        | select(.key as $u | (core | index($u)) or (engine | index($u)))
+        | select(.key as $u | (core | index($u)) or (.value | has("expected")))
         | if .value.stale then
             "  \(.key).service active=unknown    enabled=unknown"
           else
