@@ -113,9 +113,14 @@ esac
 export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-unprovisioned"}, "sampler": {"decision": "off-owner"}}, "looper": {"guard": {"value": "off"}}}'
 check "an unprovisioned engine is not shown as on or as the owner's off" \
     "engines: looper=off (not provisioned) sampler=off (owner)  guard=off" "$(mpe_cli_render_engines_line)"
-export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-owner", "choice": "default"}, "sampler": {"decision": "off-owner", "choice": "owner"}}, "looper": {"guard": {"value": "off"}}}'
+export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-default"}, "sampler": {"decision": "off-owner"}}, "looper": {"guard": {"value": "off"}}, "services": {"mpe-sooperlooper": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "off-default"}, "mpe-sampler": {"active": "active", "enabled": "enabled", "stale": false, "expected": "off-default"}}}'
 check "a default-off engine is not shown as the owner's choice" \
     "engines: looper=off (default) sampler=off (owner)  guard=off" "$(mpe_cli_render_engines_line)"
+services="$(mpe_cli_render_services_block)"
+case "$services" in *"mpe-sooperlooper.service active=inactive enabled=enabled  off (default)"*) ;; *)
+    echo "FAIL: the services block says off (default) where the engines line does: $services" >&2; fail=1 ;; esac
+case "$services" in *"ACTIVE (off by default)"*) ;; *)
+    echo "FAIL: an active default-off engine must say so: $services" >&2; fail=1 ;; esac
 
 # --- syntax -----------------------------------------------------------------
 bash -n "$ROOT/lib/snapshot.sh"
