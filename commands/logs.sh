@@ -29,7 +29,7 @@ cmd_logs() {
             mpe_cli_ssh "journalctl -u touch-patch-browser.service -n $lines --no-pager"
             ;;
         looper)
-            mpe_cli_ssh "journalctl -u mpe-looper.service -n $lines --no-pager"
+            mpe_cli_ssh "journalctl -u mpe-sooperlooper.service -u mpe-looper-session.service -u sl-watchdog.service -n $lines --no-pager"
             ;;
         watchdog)
             mpe_cli_ssh "journalctl -u surge-watchdog.service -n $lines --no-pager"

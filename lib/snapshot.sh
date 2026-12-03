@@ -66,6 +66,9 @@ mpe_cli_snapshot_stale() {
     fi
 }
 
+# `looper=` in engine.state is the MPE_LOOPER_ENABLED guard (D5), not the owner's
+# switch, and its `off` used to read as "the looper is off" while SooperLooper
+# ran. Shown as `guard=on|off`. The owner's switch is the `engines:` line.
 mpe_cli_render_engine_state_kv() {
     local stale
     stale="$(mpe_cli_snapshot_field '.engine.stale')"
@@ -73,17 +76,45 @@ mpe_cli_render_engine_state_kv() {
         echo "(engine state stale or absent — unknown)"
         return
     fi
-    mpe_cli_snapshot_field '.engine.value // {} | to_entries[] | "\(.key)=\(.value)"'
+    mpe_cli_snapshot_field '
+        .engine.value // {} | to_entries[]
+        | if .key == "looper" then "guard=\(if .value == "guarded" then "on" else .value end)"
+          else "\(.key)=\(.value)" end'
 }
 
+# One line: what the owner's engine switch says, then the guard.
+mpe_cli_render_engines_line() {
+    if [ "$(mpe_cli_snapshot_field '.engines | type')" != "object" ]; then
+        echo "engines: unknown (the appliance's code predates the engine switch)"
+        return
+    fi
+    mpe_cli_snapshot_field -r '
+        def word: if . == "run" then "on"
+                  elif . == "off-owner" then "off (owner)"
+                  elif . == "off-unprovisioned" then "off (not provisioned)"
+                  else "unknown" end;
+        "engines: " + ((.engines | to_entries | map("\(.key)=\(.value.decision | word)") | join(" ")))
+        + "  guard=" + (.looper.guard.value // "unknown")'
+}
+
+# Units an engine owns, or the always-on watchdog: shown with what the switch
+# expects, so `off (owner)` and FAILED stop reading the same.
 mpe_cli_render_services_block() {
     mpe_cli_snapshot_field -r '
+        def core: ["mpe-jackd","surge-xt-cli","surge-watchdog","touch-patch-browser","patch-browser","usb-audio-gadget","uac2-stall-watchdog","mpe-pressure-remap"];
+        def engine: ["mpe-sampler","mpe-sooperlooper","mpe-looper-session","sl-watchdog"];
+        def verdict:
+            if .expected == "off" then (if .active == "active" then "ACTIVE (switched off)" else "off (owner)" end)
+            elif .expected == "idle" then (if .active == "active" then "" else "idle (no APC)" end)
+            elif .expected == "running" and .active != "active" then "FAILED"
+            else "" end;
         .services // {} | to_entries[]
-        | select(.key as $u | ($u == "mpe-jackd" or $u == "surge-xt-cli" or $u == "surge-watchdog" or $u == "touch-patch-browser" or $u == "patch-browser" or $u == "usb-audio-gadget" or $u == "uac2-stall-watchdog" or $u == "mpe-pressure-remap"))
+        | select(.key as $u | (core | index($u)) or (engine | index($u)))
         | if .value.stale then
             "  \(.key).service active=unknown    enabled=unknown"
           else
             "  \(.key).service active=\(.value.active) enabled=\(.value.enabled)"
+            + (.value | verdict | if . == "" then "" else "  " + . end)
           end
     '
 }

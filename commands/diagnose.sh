@@ -12,6 +12,7 @@ cmd_diagnose() {
     echo ""
     echo "=== ENGINE (from snapshot) ==="
     mpe_cli_render_engine_state_kv
+    mpe_cli_render_engines_line
     echo ""
     echo "=== SERVICES (from snapshot) ==="
     mpe_cli_render_services_block
