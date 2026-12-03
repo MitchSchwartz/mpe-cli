@@ -7,14 +7,16 @@
 
 # Remote shell text, `engine` and `state` already validated as enum words:
 #   on | off  -> `engine_switch apply`: record the choice, then one batched
-#                `sudo -n systemctl` start|stop of the engine's units
+#                `sudo -n systemctl` start|stop of the engine's units, then
+#                `engine_switch check`: the authority's own verdict afterwards
 #   status    -> what the authority says for every engine
 mpe_cli_engine_switch_script() {
     local engine="$1" state="$2"
     printf '%s\n' "$(mpe_cli_remote_repo_cd)"
     case "$state" in
         on | off)
-            printf '%s\n' "python3 -I patch_browser/engine_switch.py apply $engine $state"
+            printf '%s\n' "python3 -I patch_browser/engine_switch.py apply $engine $state || exit \$?"
+            printf '%s\n' "python3 -I patch_browser/engine_switch.py check $engine || true"
             ;;
         status)
             printf '%s\n' "python3 -I patch_browser/engine_switch.py show"
@@ -38,23 +40,44 @@ mpe_cli_engine_switch() {
             ;;
     esac
     mpe_cli_require_config
-    mpe_cli_remote_bash "$(mpe_cli_engine_switch_script "$engine" "$state")"
     case "$state" in
-        on) echo "$MPE_CLI_NAME: $engine switched on (kept through a reboot)" ;;
-        off) echo "$MPE_CLI_NAME: $engine switched off (kept through a reboot)" ;;
+        status)
+            mpe_cli_remote_bash "$(mpe_cli_engine_switch_script "$engine" "$state")"
+            ;;
+        on | off)
+            # Success is the authority's verdict after the units moved, not the
+            # fact that the command ran: a unit its gate skips (a sampler this
+            # unit does not have) returns 0 and runs nothing.
+            local out verdict
+            out="$(mktemp)"
+            mpe_cli_remote_bash "$(mpe_cli_engine_switch_script "$engine" "$state")" >"$out"
+            cat "$out"
+            verdict="$(cat "$out")"
+            rm -f "$out"
+            case "$state:$verdict" in
+                on:*"decision=run"* | off:*"decision=off-"*)
+                    echo "$MPE_CLI_NAME: $engine switched $state (kept through a reboot)"
+                    ;;
+                *)
+                    echo "$MPE_CLI_NAME: $engine choice recorded as $state, but the appliance does not agree (see the line above)" >&2
+                    exit 1
+                    ;;
+            esac
+            ;;
     esac
 }
 
 # Remote shell that defines `looper_off`: true only when the authority says the
-# looper should not run. Fail-open like the unit gate: a checkout that predates
-# the switch, or any error, is "not off".
+# looper should not run. It asks through the appliance repo's own one-shot
+# reader (scripts/lib/engine-switch-check.sh), so nothing about the answer is
+# restated here. Fail-open like the unit gate: a checkout that predates the
+# switch, or any error, is "not off". Run it from the appliance repo's root.
 mpe_cli_remote_looper_off_function() {
     cat <<'EOF'
 looper_off() {
-    local rc=0
-    [ -f patch_browser/engine_switch.py ] || return 1
-    python3 -I patch_browser/engine_switch.py check looper >/dev/null 2>&1 || rc=$?
-    [ "$rc" -eq 10 ]
+    [ -f scripts/lib/engine-switch-check.sh ] || return 1
+    . scripts/lib/engine-switch-check.sh || return 1
+    mpe_engine_switched_off looper
 }
 EOF
 }

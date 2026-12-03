@@ -104,7 +104,8 @@ mpe_cli_render_services_block() {
         def core: ["mpe-jackd","surge-xt-cli","surge-watchdog","touch-patch-browser","patch-browser","usb-audio-gadget","uac2-stall-watchdog","mpe-pressure-remap"];
         def engine: ["mpe-sampler","mpe-sooperlooper","mpe-looper-session","sl-watchdog"];
         def verdict:
-            if .expected == "off" then (if .active == "active" then "ACTIVE (switched off)" else "off (owner)" end)
+            if .expected == "off-owner" then (if .active == "active" then "ACTIVE (switched off)" else "off (owner)" end)
+            elif .expected == "off-unprovisioned" then (if .active == "active" then "ACTIVE (not provisioned)" else "off (not provisioned)" end)
             elif .expected == "idle" then (if .active == "active" then "" else "idle (no APC)" end)
             elif .expected == "running" and .active != "active" then "FAILED"
             else "" end;

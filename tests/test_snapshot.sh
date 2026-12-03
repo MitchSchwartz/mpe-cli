@@ -65,7 +65,7 @@ export MPE_SNAPSHOT_JSON='{
   "looper": {"guard": {"value": "off"}},
   "services": {
     "mpe-jackd": {"active": "active", "enabled": "enabled", "stale": false},
-    "mpe-sooperlooper": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "off"},
+    "mpe-sooperlooper": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "off-owner"},
     "mpe-looper-session": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "idle"},
     "mpe-sampler": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "running"},
     "sl-watchdog": {"active": "active", "enabled": "enabled", "stale": false, "expected": "running"}
@@ -94,6 +94,25 @@ check "guarded renders as guard=on" "guard=on" "$(mpe_cli_render_engine_state_kv
 case "$(mpe_cli_render_engines_line)" in *"predates the engine switch"*) ;; *)
     echo "FAIL: an old appliance without engines must say so" >&2; fail=1 ;;
 esac
+
+# Each verdict is its own word. A sampler this unit does not have is not the
+# owner's choice, and an engine that is running while switched off is loud.
+export MPE_SNAPSHOT_JSON='{
+  "services": {
+    "mpe-sampler": {"active": "inactive", "enabled": "enabled", "stale": false, "expected": "off-unprovisioned"},
+    "mpe-sooperlooper": {"active": "active", "enabled": "enabled", "stale": false, "expected": "off-owner"}
+  }
+}'
+services="$(mpe_cli_render_services_block)"
+case "$services" in *"mpe-sampler.service active=inactive enabled=enabled  off (not provisioned)"*) ;; *)
+    echo "FAIL: an unprovisioned sampler must not read as the owner's choice: $services" >&2; fail=1 ;;
+esac
+case "$services" in *"mpe-sooperlooper.service active=active enabled=enabled  ACTIVE (switched off)"*) ;; *)
+    echo "FAIL: an engine running while switched off must say so: $services" >&2; fail=1 ;;
+esac
+export MPE_SNAPSHOT_JSON='{"engines": {"looper": {"decision": "off-unprovisioned"}, "sampler": {"decision": "off-owner"}}, "looper": {"guard": {"value": "off"}}}'
+check "an unprovisioned engine is not shown as on or as the owner's off" \
+    "engines: looper=off (not provisioned) sampler=off (owner)  guard=off" "$(mpe_cli_render_engines_line)"
 
 # --- syntax -----------------------------------------------------------------
 bash -n "$ROOT/lib/snapshot.sh"
