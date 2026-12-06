@@ -15,3 +15,5 @@ jobs:
         run: bash tests/test_snapshot.sh
       - name: tests/test_engine_commands.sh
         run: bash tests/test_engine_commands.sh
+      - name: tests/test_jack_detect.sh
+        run: bash tests/test_jack_detect.sh
