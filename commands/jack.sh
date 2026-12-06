@@ -64,16 +64,26 @@ EOF
     esac
 }
 
-# Pick the real output DAC: skip the SoC headphones, HDMI, the USB gadget and
-# the ALSA loopback. Those are all present on this board and none is the DAC.
+# Pick the real output DAC: the first ALSA card that is not the SoC headphones
+# and not a virtual card. Which cards are virtual (loopback, USB gadget, HDMI,
+# dummy) is the appliance's one list, mpe_card_is_virtual() in its
+# scripts/lib/audio-engine.sh. This sources it instead of keeping a copy, so the
+# two cannot drift (the appliance's test_card_identity enforces it).
 mpe_jack_detect_snippet() {
+    printf 'MPE_REPO=%q\n' "$(mpe_cli_remote_repo)"
     cat <<'EOF'
+MPE_REPO="${MPE_REPO/#\~/$HOME}"
+# shellcheck disable=SC1091
+. "$MPE_REPO/scripts/lib/audio-engine.sh" \
+    || { echo "ERROR: cannot read $MPE_REPO/scripts/lib/audio-engine.sh" >&2; exit 1; }
 _jack_pick_dac() {
-    aplay -l 2>/dev/null \
-        | sed -n 's/^card \([0-9]\+\): \([^ ]*\) .*/\1 \2/p' \
-        | grep -viE ' (Headphones|vc4hdmi[0-9]*|UAC2Gadget|Loopback)$' \
-        | head -1 \
-        | awk '{print "hw:"$1}'
+    local num id
+    while read -r num id; do
+        [ "$id" = "Headphones" ] && continue
+        mpe_card_is_virtual "$id" && continue
+        echo "hw:$num"
+        return 0
+    done < <(aplay -l 2>/dev/null | sed -n 's/^card \([0-9]\+\): \([^ ]*\) .*/\1 \2/p' | awk '!seen[$1]++')
 }
 EOF
 }

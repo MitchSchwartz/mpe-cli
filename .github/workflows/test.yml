@@ -13,3 +13,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: tests/test_snapshot.sh
         run: bash tests/test_snapshot.sh
+      - name: tests/test_jack_detect.sh
+        run: bash tests/test_jack_detect.sh
