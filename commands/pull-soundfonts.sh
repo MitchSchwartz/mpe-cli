@@ -37,18 +37,18 @@ _mpe_fonts() {
             _mpe_seen="\$_mpe_seen
 \$_mpe_real"
             printf '%s\t%s\t%s\n' "\$_mpe_label" "\${_mpe_f#"\$_mpe_dir"/}" "\$_mpe_real"
-        done < <(find "\$_mpe_dir" \( -type f -o -type l \) \( -iname '*.sf2' -o -iname '*.sf3' \) -print0 | LC_ALL=C sort -z)
+        done < <(find -H "\$_mpe_dir" \( -type f -o -type l \) \( -iname '*.sf2' -o -iname '*.sf3' \) -print0 | LC_ALL=C sort -z)
     done < <(_mpe_roots)
 }
 EOS
 }
 
-# label<TAB>relpath<TAB>real path<TAB>size
+# label<TAB>relpath<TAB>real path<TAB>size<TAB>mtime (epoch seconds)
 mpe_cli_soundfonts_list_script() {
     mpe_cli_soundfonts_roots_script "$@"
     cat <<'EOS'
 _mpe_fonts | while IFS=$'\t' read -r _mpe_label _mpe_rel _mpe_real; do
-    printf '%s\t%s\t%s\t%s\n' "$_mpe_label" "$_mpe_rel" "$_mpe_real" "$(stat -L -c %s -- "$_mpe_real")"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$_mpe_label" "$_mpe_rel" "$_mpe_real" "$(stat -L -c %s -- "$_mpe_real")" "$(stat -L -c %Y -- "$_mpe_real")"
 done
 EOS
 }
@@ -74,13 +74,14 @@ mpe_cli_soundfonts_remote() {
 # A name from the appliance becomes a local path: only a known label, a plain
 # relative path of ordinary characters, and an absolute source are accepted.
 mpe_cli_soundfonts_entry_ok() {
-    local label="$1" rel="$2" real="$3" size="$4"
+    local label="$1" rel="$2" real="$3" size="$4" mtime="$5"
     case "$label" in system | system-sf3 | library) ;; *) return 1 ;; esac
     [[ "$rel" =~ ^[A-Za-z0-9._+\ ()@,=-]+(/[A-Za-z0-9._+\ ()@,=-]+)*$ ]] || return 1
     case "/$rel/" in */../* | */./*) return 1 ;; esac
     [[ "$real" =~ ^/[A-Za-z0-9._+\ ()@,=/-]+$ ]] || return 1
     case "$real/" in */../*) return 1 ;; esac
     [[ "$size" =~ ^[0-9]+$ ]] || return 1
+    [[ "$mtime" =~ ^[0-9]+$ ]] || return 1
     return 0
 }
 
@@ -122,7 +123,7 @@ cmd_pull_soundfonts() {
         exit 1
     fi
 
-    local label rel real size refused=0 copied=0 kept=0
+    local label rel real size mtime refused=0 copied=0 kept=0
     local -a names=() sizes=()
     local -A fingerprints=()
 
@@ -131,8 +132,8 @@ cmd_pull_soundfonts() {
         dest="$(cd "$dest" && pwd)"
     fi
 
-    while IFS=$'\t' read -r label rel real size; do
-        if ! mpe_cli_soundfonts_entry_ok "$label" "$rel" "$real" "$size"; then
+    while IFS=$'\t' read -r label rel real size mtime; do
+        if ! mpe_cli_soundfonts_entry_ok "$label" "$rel" "$real" "$size" "$mtime"; then
             echo "$MPE_CLI_NAME pull-soundfonts: refused an entry the appliance reported: ${label}/${rel}" >&2
             refused=$((refused + 1))
             continue
@@ -143,7 +144,10 @@ cmd_pull_soundfonts() {
         fi
         local target="$dest/$label/$rel"
         mkdir -p "$(dirname "$target")"
-        if [ -f "$target" ] && [ "$(stat -c %s "$target")" = "$size" ]; then
+        # Kept only when size AND mtime match what the appliance reports: a copy
+        # carries the appliance's mtime, so an edit of equal length (new mtime)
+        # is copied again and the fingerprint below is of the file that is here.
+        if [ -f "$target" ] && [ "$(stat -c %s "$target")" = "$size" ] && [ "$(stat -c %Y "$target")" = "$mtime" ]; then
             kept=$((kept + 1))
         else
             rm -f "$target.part"
@@ -152,6 +156,7 @@ cmd_pull_soundfonts() {
                 echo "$MPE_CLI_NAME pull-soundfonts: copy failed: $label/$rel" >&2
                 exit 1
             fi
+            touch -d "@$mtime" "$target.part"
             mv "$target.part" "$target"
             copied=$((copied + 1))
             echo "  ✓ $label/$rel" >&2
