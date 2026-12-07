@@ -164,7 +164,8 @@ mpe_cli_test_suite_modules() {
                 tests.test_calibration_progressive_gesture \
                 tests.test_calibration_loopback \
                 tests.test_calibration_loader_messages \
-                tests.test_calibrate_midi
+                tests.test_calibrate_midi \
+                tests.test_calibrate_sampler_presets
             ;;
         system)
             # Appliance lifecycle: power/shutdown path, splash, networking.

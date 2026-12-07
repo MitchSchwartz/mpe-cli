@@ -9,7 +9,7 @@ MPE_CLI_NAME="$(basename "$0")"
 
 # Bump on any change consuming repos may pin against: new subcommand, new test
 # suite, or changed exit-code contract. See commands/version.sh.
-MPE_CLI_VERSION="1.3.0"
+MPE_CLI_VERSION="1.4.0"
 
 # shellcheck source=../lib/config.sh
 source "$MPE_CLI_ROOT/lib/config.sh"
@@ -34,6 +34,10 @@ Read-only (agent-safe):
                             Exit 3 = suite only partly present; --allow-partial accepts it
   test coverage [local|pi]  Fail if a module has no suite, or CI skips a shell test
   midi-list [local|pi]      USB + ALSA MIDI port snapshot (read-only)
+  pull-soundfonts [options] Copy the appliance's SoundFonts to the laptop (read-only there)
+    -o, --output DIR        Destination (default: ./soundfonts)
+    --list                  Show what would be copied; copy nothing
+    --verify                Also hash on the appliance and compare
   version [--check x.y.z]   Print version, or assert a minimum (exit 1 if older)
 
 Operations:
@@ -93,6 +97,7 @@ mpe_cli_dispatch() {
         profile) handler=profile ;;
         record) handler=record ;;
         pull-videos | pull) handler=pull-videos ;;
+        pull-soundfonts) handler=pull-soundfonts ;;
         *)
             echo "$MPE_CLI_NAME: unknown command: $cmd" >&2
             echo "Run '$MPE_CLI_NAME help' for usage." >&2

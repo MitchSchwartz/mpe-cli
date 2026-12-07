@@ -43,13 +43,16 @@ mpe test pi looper         # example: looper tests on Pi
 mpe test looper --allow-partial   # accept a suite the branch only partly carries
 mpe test coverage          # fail if a module belongs to no suite, or CI skips a shell test
 mpe version                # print CLI version
-mpe version --check 1.2.0  # exit 1 if the installed CLI is older
+mpe version --check 1.4.0  # exit 1 if the installed CLI is older
 mpe midi-list              # USB + MIDI port snapshot (read-only)
 mpe restart surge          # or touch | all
 mpe record                 # Ctrl+C to stop
 mpe pull-videos -o ~/Videos --delete-source
 mpe looper on|off|status   # the owner's looper switch (kept through a reboot; default off)
 mpe sampler on|off|status  # the owner's sampler switch (default on)
+mpe pull-soundfonts -o ~/soundfonts   # copy the appliance's SoundFonts; read-only there, prints SHA-256s
+mpe pull-soundfonts --list             # what would be copied
+mpe pull-soundfonts -o DIR --verify    # also hash on the appliance (lowest priority) and compare
 mpe looper sl-clips [local|pi]   # SooperLooper eval: 16 fixture WAVs (default: pi)
 mpe looper sl-smoke [local|pi]   # SooperLooper eval: 16-loop load/trigger smoke (default: pi)
 ```
@@ -84,7 +87,7 @@ Exit codes for `mpe test`:
 Consuming repos assert a floor so a stale CLI can't produce misleading results:
 
 ```bash
-mpe version --check 1.2.0 || exit 1   # 0 = ok, 1 = too old, 2 = bad input
+mpe version --check 1.4.0 || exit 1   # 0 = ok, 1 = too old, 2 = bad input
 ```
 
 Bump `MPE_CLI_VERSION` in [`bin/mpe`](bin/mpe) on any change a consumer may pin
@@ -100,3 +103,11 @@ against: a new subcommand, a new suite, or a changed exit-code contract.
 Config: `~/.config/mpe/mpe.env` — not inside the product workspace.
 
 See [AGENTS.md](AGENTS.md) for agent/security rules and [OM-Repo appliance-cli-pattern](https://github.com/opsMachine/OM-Repo/blob/main/Docs/appliance-cli-pattern.md) for the reusable pattern.
+
+### `pull-soundfonts`
+
+Copies the SoundFonts the appliance's catalog scans (the system `sf2` and `sf3` directories and the personal library's `assets/soundfonts`) to the laptop, as `DIR/<root>/<path>` with root `system`, `system-sf3` or `library`. That layout is what the Sampler calibration tool's `--root-label` arguments expect. It prints each font's `sha256:<hex>`, size and name.
+
+Read-only on the appliance. It lists files and, with `--verify`, hashes them at the lowest CPU priority and reports how long that took. A file whose size already matches is not copied again. Names the appliance reports are checked before they become a local path, and a bad one fails the run.
+
+Allowlist strings: `mpe pull-soundfonts -o <dir>`, `mpe pull-soundfonts --list`, `mpe pull-soundfonts -o <dir> --verify`.
