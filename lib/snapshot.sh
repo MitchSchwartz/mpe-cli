@@ -66,6 +66,8 @@ mpe_cli_snapshot_stale() {
     fi
 }
 
+# engine.state carries the MPE_LOOPER_ENABLED guard as `guard=on|off`; it is not
+# the owner's switch, which is the `engines:` line.
 mpe_cli_render_engine_state_kv() {
     local stale
     stale="$(mpe_cli_snapshot_field '.engine.stale')"
@@ -73,17 +75,53 @@ mpe_cli_render_engine_state_kv() {
         echo "(engine state stale or absent — unknown)"
         return
     fi
-    mpe_cli_snapshot_field '.engine.value // {} | to_entries[] | "\(.key)=\(.value)"'
+    mpe_cli_snapshot_field '
+        .engine.value // {} | to_entries[]
+        | "\(.key)=\(.value)"'
 }
 
+# One line: what the owner's engine switch says, then the guard.
+# One vocabulary for "why is this engine not running", from the authority's own
+# decision word; the engines line and the services block both use it.
+_MPE_CLI_DECISION_JQ='
+    def word($d): if $d == "run" then "on"
+                  elif $d == "off-owner" then "off (owner)"
+                  elif $d == "off-default" then "off (default)"
+                  elif $d == "off-unprovisioned" then "off (not provisioned)"
+                  else "unknown" end;
+    def active_word($d): if $d == "off-owner" then "ACTIVE (switched off)"
+                         elif $d == "off-default" then "ACTIVE (off by default)"
+                         elif $d == "off-unprovisioned" then "ACTIVE (not provisioned)"
+                         else "" end;
+'
+
+mpe_cli_render_engines_line() {
+    if [ "$(mpe_cli_snapshot_field '.engines | type')" != "object" ]; then
+        echo "engines: unknown (the appliance's code predates the engine switch)"
+        return
+    fi
+    mpe_cli_snapshot_field -r "$_MPE_CLI_DECISION_JQ"'
+        "engines: " + ((.engines | to_entries | map("\(.key)=\(word(.value.decision))") | join(" ")))
+        + "  guard=" + (.looper.guard.value // "unknown")'
+}
+
+# Units an engine owns, or the always-on watchdog: shown with what the switch
+# expects, so an engine that is off on purpose and FAILED stop reading the same.
 mpe_cli_render_services_block() {
-    mpe_cli_snapshot_field -r '
+    mpe_cli_snapshot_field -r "$_MPE_CLI_DECISION_JQ"'
+        def core: ["mpe-jackd","surge-xt-cli","surge-watchdog","touch-patch-browser","patch-browser","usb-audio-gadget","uac2-stall-watchdog","mpe-pressure-remap"];
+        def verdict:
+            if (.expected // "" | startswith("off-")) then (if .active == "active" then active_word(.expected) else word(.expected) end)
+            elif .expected == "idle" then (if .active == "active" then "" else "idle (no APC)" end)
+            elif .expected == "running" and .active != "active" then "FAILED"
+            else "" end;
         .services // {} | to_entries[]
-        | select(.key as $u | ($u == "mpe-jackd" or $u == "surge-xt-cli" or $u == "surge-watchdog" or $u == "touch-patch-browser" or $u == "patch-browser" or $u == "usb-audio-gadget" or $u == "uac2-stall-watchdog" or $u == "mpe-pressure-remap"))
+        | select(.key as $u | (core | index($u)) or (.value | has("expected")))
         | if .value.stale then
             "  \(.key).service active=unknown    enabled=unknown"
           else
             "  \(.key).service active=\(.value.active) enabled=\(.value.enabled)"
+            + (.value | verdict | if . == "" then "" else "  " + . end)
           end
     '
 }

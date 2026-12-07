@@ -12,8 +12,10 @@ cmd_restart() {
             echo "$MPE_CLI_NAME: restarted touch-patch-browser.service"
             ;;
         looper)
-            mpe_cli_ssh "sudo systemctl restart mpe-looper.service"
-            echo "$MPE_CLI_NAME: restarted mpe-looper.service"
+            # mpe-looper.service does not exist. This is what `looper restart` does.
+            # shellcheck source=looper.sh
+            source "$MPE_CLI_ROOT/commands/looper.sh"
+            cmd_looper_restart
             ;;
         jackd)
             mpe_cli_ssh "sudo systemctl restart mpe-jackd.service"

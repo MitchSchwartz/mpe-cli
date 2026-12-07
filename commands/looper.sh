@@ -5,6 +5,8 @@
 source "$MPE_CLI_ROOT/lib/repo.sh"
 # shellcheck source=../lib/target.sh
 source "$MPE_CLI_ROOT/lib/target.sh"
+# shellcheck source=../lib/engine_switch.sh
+source "$MPE_CLI_ROOT/lib/engine_switch.sh"
 
 mpe_cli_default_looper_branch() {
     # dev is the branch the Pi runs. This defaulted to a feature branch long
@@ -29,6 +31,9 @@ cmd_looper() {
             ;;
         buffer)
             cmd_looper_buffer "$@"
+            ;;
+        on | off | status)
+            mpe_cli_engine_switch looper "$sub"
             ;;
         enable)
             cmd_looper_enable "$@"
@@ -75,6 +80,7 @@ Usage: $MPE_CLI_NAME looper deploy [branch]
        $MPE_CLI_NAME looper restart
        $MPE_CLI_NAME looper debug on|off
        $MPE_CLI_NAME looper buffer 512|1024
+       $MPE_CLI_NAME looper on|off|status
        $MPE_CLI_NAME looper enable|disable
        $MPE_CLI_NAME looper sl-clips [local|pi]
        $MPE_CLI_NAME looper sl-smoke [local|pi]
@@ -87,11 +93,15 @@ Usage: $MPE_CLI_NAME looper deploy [branch]
        $MPE_CLI_NAME looper sl-watchdog [start|restart|stop|status|once]
 
   deploy    git pull on Pi + restart mpe-looper-session.service (default branch: $(mpe_cli_default_looper_branch))
-  restart   systemctl restart mpe-looper-session.service only
+  on|off    The owner's switch: record the choice (kept through a reboot) and start/stop the
+            looper units. Nothing starts a looper that is off, including deploy and sl-restart.
+  status    What the engine switch says for the sampler and the looper
+  restart   Restart mpe-looper-session.service only (a looper that is off stays off)
   debug     Toggle MPE_LOOPER_DEBUG in /etc/mpe/mpe.env and restart looper
   buffer    Set MPE_SURGE_BUFFER_SIZE (Surge + looper period) and restart both services
-  enable    Set MPE_LOOPER_ENABLED=1 in /etc/mpe/mpe.env (D5 guard test — reboot after)
-  disable   Remove MPE_LOOPER_ENABLED from /etc/mpe/mpe.env
+  enable    Set the MPE_LOOPER_ENABLED guard (guard=on) in /etc/mpe/mpe.env (D5 guard test —
+            reboot after). Not the owner's switch: that is on|off above.
+  disable   Remove the MPE_LOOPER_ENABLED guard (guard=off)
   sl-clips  Generate 16 SooperLooper fixture WAVs (default target: pi)
   sl-smoke  Restart SooperLooper -l 16, load clips, trigger all, sample load (default: pi)
   sl-diagnose 45s soak: xrun delta, fan-in count, peak dBFS (default: pi)
@@ -111,7 +121,7 @@ Usage: $MPE_CLI_NAME looper deploy [branch]
 EOF
             ;;
         *)
-            echo "$MPE_CLI_NAME looper: unknown subcommand: $sub (use deploy|restart|debug|buffer|sl-clips|sl-smoke)" >&2
+            echo "$MPE_CLI_NAME looper: unknown subcommand: $sub (use deploy|restart|on|off|status|debug|buffer|sl-clips|sl-smoke)" >&2
             exit 1
             ;;
     esac
@@ -261,7 +271,11 @@ python3 scripts/sooperlooper/sl-watchdog.py --once"
             ;;
         status)
             mpe_cli_remote_bash "
-pgrep -af 'sl-watchdog' | grep -v pgrep || echo 'watchdog: NOT RUNNING'
+if systemctl cat sl-watchdog.service >/dev/null 2>&1; then
+    echo \"watchdog: sl-watchdog.service \$(systemctl is-active sl-watchdog.service)\"
+else
+    pgrep -af 'sl-watchdog' | grep -v pgrep || echo 'watchdog: NOT RUNNING'
+fi
 echo '--- alarm file ---'
 cat ~/.mpe_sl_watchdog.json 2>/dev/null | head -40 || echo '(none)'
 echo ''
@@ -270,14 +284,28 @@ tail -8 ${log} 2>/dev/null
             ;;
         stop)
             mpe_cli_remote_bash "
+if systemctl cat sl-watchdog.service >/dev/null 2>&1; then
+    sudo -n systemctl stop sl-watchdog.service
+    echo \"watchdog: sl-watchdog.service \$(systemctl is-active sl-watchdog.service)\"
+    exit 0
+fi
 pkill -f 'sl-watchdog' 2>/dev/null || true
 sleep 1
 pgrep -af 'sl-watchdog' | grep -v pgrep && echo 'watchdog: still running' || echo 'watchdog: stopped'
 "
             ;;
         start | restart)
-            echo "=== SL watchdog \${action} (Pi) ==="
+            echo "=== SL watchdog ${action} (Pi) ==="
+            # Where the unit is installed, systemd owns the watchdog (it always
+            # runs, looper on or off). A hand-launched copy would fight it for the
+            # OSC port.
             mpe_cli_remote_bash "$(mpe_cli_looper_sl_pi_pull)
+if systemctl cat sl-watchdog.service >/dev/null 2>&1; then
+    sudo -n systemctl ${action} sl-watchdog.service
+    sleep 2
+    echo \"watchdog: sl-watchdog.service \$(systemctl is-active sl-watchdog.service) (systemd owns it)\"
+    exit 0
+fi
 pkill -f 'sl-watchdog' 2>/dev/null || true
 sleep 1
 : > ${log}
@@ -365,7 +393,13 @@ grep -m5 -E 'bench:|APC \[' ${log} 2>/dev/null || echo '(no log)'
             ;;
         stop)
             echo "=== APC bench stop (Pi) ==="
-            mpe_cli_remote_bash "
+            # The session unit has Restart=always: killing its process only restarts it.
+            mpe_cli_remote_bash "$(mpe_cli_remote_repo_cd)
+if systemctl cat mpe-looper-session.service >/dev/null 2>&1; then
+    sudo -n systemctl stop mpe-looper-session.service
+    echo \"bench: mpe-looper-session.service \$(systemctl is-active mpe-looper-session.service)\"
+    exit 0
+fi
 pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
 sleep 1
 pgrep -af 'sooperlooper-apc-bench.py' | grep -v pgrep && echo 'bench: still running' || echo 'bench: stopped'
@@ -375,9 +409,22 @@ pgrep -af 'sooperlooper-apc-bench.py' | grep -v pgrep && echo 'bench: still runn
             echo "=== APC bench ${action} (Pi) ==="
             echo "Host: $PI_USER@$PI_HOST"
             echo "Mode: MPE_SL_SYNC_MODE=${mode} MPE_SL_GRID_CLOCK=${clock}"
-            # Absolute python path + explicit cwd: wrapper scripts have failed
-            # from the wrong cwd before and the failure was silent.
+            # Where the session unit is installed, systemd owns the bench: a
+            # hand-launched copy would bypass the engine switch and fight the unit
+            # for the APC. Refuses while the owner has the looper switched off.
+            # Without the unit (a bench machine): absolute python path + explicit
+            # cwd, because wrapper scripts have failed from the wrong cwd before
+            # and the failure was silent.
             mpe_cli_remote_bash "$(mpe_cli_looper_sl_pi_pull)
+$(mpe_cli_remote_looper_off_function)
+if looper_off; then
+    echo 'bench: the looper is switched off — run: mpe looper on' >&2
+    exit 3
+fi
+if systemctl cat mpe-looper-session.service >/dev/null 2>&1; then
+    bash scripts/restart-looper-session.sh
+    exit \$?
+fi
 echo \"bench: repo at \$(git log --oneline -1)\"
 pkill -f 'sooperlooper-apc-bench.py' 2>/dev/null || true
 sleep 1
@@ -497,8 +544,12 @@ cmd_looper_restart() {
     # unit that runs looper-session.py — the APC bench and the HUD — is
     # mpe-looper-session.service. `mpe looper restart` is what you reach for
     # when the pads are dead, and it failed with "Unit not found" every time.
-    mpe_cli_ssh "sudo systemctl restart mpe-looper-session.service"
-    echo "$MPE_CLI_NAME: restarted mpe-looper-session.service"
+    #
+    # Through restart-looper-session.sh, not a bare `systemctl restart`: the
+    # script waits out the ALSA race, and reports a looper the owner switched
+    # off as off (the unit's gate skips it) instead of a restart that did nothing.
+    mpe_cli_remote_bash "$(mpe_cli_remote_repo_cd)
+bash scripts/restart-looper-session.sh"
 }
 
 cmd_looper_debug() {
@@ -540,7 +591,7 @@ cmd_looper_buffer() {
     esac
     mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_SURGE_BUFFER_SIZE=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_SURGE_BUFFER_SIZE=.*/MPE_SURGE_BUFFER_SIZE=${size}/\" /etc/mpe/mpe.env; else echo MPE_SURGE_BUFFER_SIZE=${size} >> /etc/mpe/mpe.env; fi'"
     mpe_cli_ssh "sudo systemctl restart surge-xt-cli.service"
-    mpe_cli_ssh "sudo systemctl restart mpe-looper-session.service"
+    cmd_looper_restart
     echo "$MPE_CLI_NAME: MPE_SURGE_BUFFER_SIZE=${size} — restarted surge + looper"
     echo "  Verify: mpe sysinfo && mpe logs looper -n 8"
     echo "  Note: looper-audio-route.sh on forces 512 — skip during 1024 A/B"
@@ -549,11 +600,11 @@ cmd_looper_buffer() {
 cmd_looper_enable() {
     mpe_cli_require_config
     mpe_cli_ssh "sudo bash -c 'if grep -q \"^MPE_LOOPER_ENABLED=\" /etc/mpe/mpe.env 2>/dev/null; then sed -i \"s/^MPE_LOOPER_ENABLED=.*/MPE_LOOPER_ENABLED=1/\" /etc/mpe/mpe.env; else echo MPE_LOOPER_ENABLED=1 >> /etc/mpe/mpe.env; fi'"
-    echo "$MPE_CLI_NAME: MPE_LOOPER_ENABLED=1 — reboot for D5 guard test"
+    echo "$MPE_CLI_NAME: guard=on (MPE_LOOPER_ENABLED=1) — reboot for D5 guard test. This is the guard, not the owner's switch: mpe looper on|off"
 }
 
 cmd_looper_disable() {
     mpe_cli_require_config
     mpe_cli_ssh "sudo bash -c 'sed -i \"/^MPE_LOOPER_ENABLED=/d\" /etc/mpe/mpe.env'"
-    echo "$MPE_CLI_NAME: MPE_LOOPER_ENABLED removed"
+    echo "$MPE_CLI_NAME: guard=off (MPE_LOOPER_ENABLED removed)"
 }
