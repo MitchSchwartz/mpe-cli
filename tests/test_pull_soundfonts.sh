@@ -69,6 +69,7 @@ remote="${@: -2:1}"
 dest="${@: -1}"
 path="${remote#*:}"
 echo "SCP: $path" >> "$STUB_LOG"
+: > "$dest"   # a transfer starts by creating the file; a failed one leaves it behind
 cp "$STUB_PI$path" "$dest"
 STUB
 chmod +x "$work/bin/ssh" "$work/bin/scp"
@@ -195,22 +196,33 @@ check "unsafe: only the good one is copied" "1" "$(grep -c '^SCP:' "$STUB_LOG")"
 check "unsafe: nothing escaped the destination" "no" "$([ -e "$work/escape.sf2" ] && echo yes || echo no)"
 check_contains "unsafe: says why" "refused 5" "$(cat "$work/err4")"
 
+# no way to point it elsewhere (list is non-empty, so only the option can fail the run)
+printf '%s\t%s\t%s\t%s\n' system A.sf2 /usr/share/sounds/sf2/A.sf2 16 > "$work/list"
+"$MPE" pull-soundfonts -o "$work/out5" --host evil >/dev/null 2>&1
+check "no host option" "1" "$?"
+"$MPE" pull-soundfonts -o "$work/out5" --path /etc >/dev/null 2>&1
+check "no path option" "1" "$?"
+check "no option made a copy" "0" "$(find "$work/out5" -type f 2>/dev/null | wc -l | tr -d ' ')"
+
+# the appliance leaving a font out of its hashes is a failed verify, not a pass
+printf '%s\t%s\t%s\n' system A.sf2 "$(hash_of "$pi_sf2/A.sf2")" > "$work/hashes"
+printf '%s\t%s\t%s\t%s\n' system A.sf2 /usr/share/sounds/sf2/A.sf2 16 \
+    system-sf3 B.sf3 /usr/share/sounds/sf3/B.sf3 23 > "$work/list"
+"$MPE" pull-soundfonts -o "$work/out6" --verify >/dev/null 2>"$work/err5"
+check "verify: a font the appliance did not hash fails" "1" "$?"
+check_contains "verify: says how many matched" "1 of 2" "$(cat "$work/err5")"
+
 # nothing listed is an error, not a quiet success
 : > "$work/list"
-"$MPE" pull-soundfonts -o "$work/out3" >/dev/null 2>&1
+"$MPE" pull-soundfonts -o "$work/out3" >/dev/null 2>"$work/err6"
 check "empty listing fails" "1" "$?"
+check_contains "empty listing says so" "lists no SoundFonts" "$(cat "$work/err6")"
 
 # a file the appliance lists but cannot be copied fails the run, leaves no part file
 printf '%s\t%s\t%s\t%s\n' system Gone.sf2 /usr/share/sounds/sf2/Gone.sf2 5 > "$work/list"
 "$MPE" pull-soundfonts -o "$work/out4" >/dev/null 2>&1
 check "failed copy fails the run" "1" "$?"
 check "failed copy leaves no part file" "0" "$(find "$work/out4" -name '*.part' 2>/dev/null | wc -l | tr -d ' ')"
-
-# no way to point it elsewhere
-"$MPE" pull-soundfonts --host evil >/dev/null 2>&1
-check "no host option" "1" "$?"
-"$MPE" pull-soundfonts --path /etc >/dev/null 2>&1
-check "no path option" "1" "$?"
 
 # the consumers' pin: a new subcommand raises the version
 "$MPE" version --check 1.3.0 >/dev/null 2>&1
