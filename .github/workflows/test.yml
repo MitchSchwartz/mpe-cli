@@ -19,3 +19,5 @@ jobs:
         run: bash tests/test_jack_detect.sh
       - name: tests/test_pull_soundfonts.sh
         run: bash tests/test_pull_soundfonts.sh
+      - name: tests/test_config_injection.sh
+        run: bash tests/test_config_injection.sh

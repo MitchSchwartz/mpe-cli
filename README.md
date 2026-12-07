@@ -43,7 +43,7 @@ mpe test pi looper         # example: looper tests on Pi
 mpe test looper --allow-partial   # accept a suite the branch only partly carries
 mpe test coverage          # fail if a module belongs to no suite, or CI skips a shell test
 mpe version                # print CLI version
-mpe version --check 1.4.0  # exit 1 if the installed CLI is older
+mpe version --check 1.5.0  # exit 1 if the installed CLI is older
 mpe midi-list              # USB + MIDI port snapshot (read-only)
 mpe restart surge          # or touch | all
 mpe record                 # Ctrl+C to stop
@@ -87,7 +87,7 @@ Exit codes for `mpe test`:
 Consuming repos assert a floor so a stale CLI can't produce misleading results:
 
 ```bash
-mpe version --check 1.4.0 || exit 1   # 0 = ok, 1 = too old, 2 = bad input
+mpe version --check 1.5.0 || exit 1   # 0 = ok, 1 = too old, 2 = bad input
 ```
 
 Bump `MPE_CLI_VERSION` in [`bin/mpe`](bin/mpe) on any change a consumer may pin
