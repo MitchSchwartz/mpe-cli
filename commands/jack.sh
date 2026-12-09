@@ -158,12 +158,15 @@ mkdir -p $MPE_JACK_LOGDIR
 # Record what we tore down so 'jack stop' restores the same appliance it found.
 # The looper captures from snd-aloop, which has no meaning once Surge is a JACK
 # client, so it has to come down for the duration of the experiment.
-systemctl is-active --quiet mpe-looper.service \
-    && echo looper=active > $MPE_JACK_LOGDIR/prior-state \
-    || echo looper=inactive > $MPE_JACK_LOGDIR/prior-state
+# One line per looper unit that was running; an owner who switched the looper off has
+# neither active, so nothing is restarted for them afterwards.
+: > $MPE_JACK_LOGDIR/prior-state
+for u in mpe-sooperlooper.service mpe-looper-session.service; do
+    systemctl is-active --quiet \$u && echo "active \$u" >> $MPE_JACK_LOGDIR/prior-state || true
+done
 
 sudo systemctl stop surge-xt-cli.service 2>/dev/null || true
-sudo systemctl stop mpe-looper.service 2>/dev/null || true
+sudo systemctl stop mpe-looper-session.service mpe-sooperlooper.service 2>/dev/null || true
 sleep 1
 pkill -TERM -f surge-xt-cli 2>/dev/null || true
 pkill -TERM -f jackd 2>/dev/null || true
@@ -438,14 +441,17 @@ sleep 1
 pkill -KILL -f jackd 2>/dev/null || true
 
 sudo systemctl start surge-xt-cli.service
-if grep -qx 'looper=active' $MPE_JACK_LOGDIR/prior-state 2>/dev/null; then
-    sudo systemctl start mpe-looper.service
-    echo "(restarted mpe-looper.service — it was running before the experiment)"
-fi
+# Start in dependency order: the engine, then the session that drives it.
+for u in mpe-sooperlooper.service mpe-looper-session.service; do
+    if grep -qx "active \$u" $MPE_JACK_LOGDIR/prior-state 2>/dev/null; then
+        sudo systemctl start \$u
+        echo "(restarted \$u: it was running before the experiment)"
+    fi
+done
 sleep 4
 
 echo "=== RESTORED ==="
-systemctl is-active surge-xt-cli.service surge-watchdog.service mpe-looper.service 2>&1 | tr '\n' ' '; echo
+systemctl is-active surge-xt-cli.service surge-watchdog.service mpe-sooperlooper.service mpe-looper-session.service 2>&1 | tr '\n' ' '; echo
 _pid=\$(pgrep -f surge-xt-cli | head -1)
 if [ -n "\$_pid" ]; then
     chrt -p "\$_pid" 2>/dev/null | tr '\n' ' '; echo
