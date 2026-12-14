@@ -23,7 +23,9 @@ cmd_logs() {
     done
     case "$target" in
         surge)
-            mpe_cli_remote_bash "tail -n $lines \"\${MPE_SURGE_LOG:-\$HOME/surge-cli.log}\" 2>/dev/null || echo '(no surge log)'"
+            # The appliance moved the log to /run/mpe/log on 2026-12-14 (tmpfs: it does
+            # not survive a reboot). MPE_SURGE_LOG in /etc/mpe/mpe.env is the authority.
+            mpe_cli_remote_bash "f=\$(sed -n 's/^MPE_SURGE_LOG=//p' /etc/mpe/mpe.env 2>/dev/null | tail -1 | tr -d '\"'); tail -n $lines \"\${f:-/run/mpe/log/surge-cli.log}\" 2>/dev/null || echo '(no surge log)'"
             ;;
         touch)
             mpe_cli_ssh "journalctl -u touch-patch-browser.service -n $lines --no-pager"
