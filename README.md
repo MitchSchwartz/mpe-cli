@@ -46,6 +46,8 @@ mpe version                # print CLI version
 mpe version --check 1.5.0  # exit 1 if the installed CLI is older
 mpe midi-list              # USB + MIDI port snapshot (read-only)
 mpe restart surge          # or touch | all
+mpe deploy                 # dev mode only: CI gate, pull dev onto the appliance, restart
+mpe deploy feat/x          # same for a named branch; MPE_DEPLOY_SKIP_CI_GATE=1 skips the gate
 mpe record                 # Ctrl+C to stop
 mpe pull-videos -o ~/Videos --delete-source
 mpe looper on|off|status   # the owner's looper switch (kept through a reboot; default off)
