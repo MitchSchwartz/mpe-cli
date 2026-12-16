@@ -9,7 +9,7 @@ MPE_CLI_NAME="$(basename "$0")"
 
 # Bump on any change consuming repos may pin against: new subcommand, new test
 # suite, or changed exit-code contract. See commands/version.sh.
-MPE_CLI_VERSION="1.5.0"
+MPE_CLI_VERSION="1.6.0"
 
 # shellcheck source=../lib/config.sh
 source "$MPE_CLI_ROOT/lib/config.sh"
@@ -54,6 +54,7 @@ Operations:
                              status|mask-jackd|unmask-jackd|start-jackd|sync-units|kill-jackd
   looper on|off|status       The owner's switch for the looper (kept through a reboot)
   sampler on|off|status      The owner's switch for the sampler
+  deploy [branch]           Image unit in dev mode: CI gate, pull branch (default dev), restart
   looper deploy [branch]     Pull branch on Pi + restart mpe-looper-session.service
   looper restart             Restart mpe-looper-session.service only
   looper debug on|off        Toggle period-overrun logging (/etc/mpe/mpe.env)
@@ -93,6 +94,7 @@ mpe_cli_dispatch() {
         jack) handler=jack ;;
         engine) handler=engine ;;
         looper) handler=looper ;;
+        deploy) handler=deploy ;;
         sampler) handler=sampler ;;
         profile) handler=profile ;;
         record) handler=record ;;
