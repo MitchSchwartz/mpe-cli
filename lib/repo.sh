@@ -6,7 +6,7 @@ mpe_cli_local_repo() {
     if [ -n "${LOCAL_MPE_MODULE:-}" ]; then
         printf '%s' "$LOCAL_MPE_MODULE"
     else
-        printf '%s' "$HOME/Documents/GitHub/MPE-Module"
+        printf '%s' "$HOME/Documents/GitHub/MPE-Sound-Module"
     fi
 }
 
